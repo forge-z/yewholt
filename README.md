@@ -201,6 +201,14 @@ in the shell, and passes `--model $YEWHOLT_MODEL` when that is set and no
 Chat works without any extra setup. Running code is opt-in, see
 [Coding agents](#coding-agents).
 
+### Persona (SOUL.md)
+
+Open the agent in Buzz and edit its instructions to set its persona. The text
+is stored on the daemon at `$YEWHOLT_HOME/bots/<pubkey>/SOUL.md`, is limited
+to 4096 UTF-8 bytes, and is applied on the agent's next message without a
+restart. Clearing the instructions clears the persona; Yewholt's fixed safety
+and scope instructions always remain first.
+
 ## Reference
 
 ### Commands

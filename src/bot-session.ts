@@ -74,7 +74,7 @@ export async function reloadBotProviders(agentDir: string, runtime: ModelRuntime
 
 export async function createBotSession(
   bot: BotRecord, cwd: string, agentDir: string, runtime: ModelRuntime,
-  instructions: string, host: BotSessionHost,
+  instructions: string | (() => string), host: BotSessionHost,
 ): Promise<AgentSession> {
   const code = bot.permissions.includes("code");
   const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
@@ -83,7 +83,9 @@ export async function createBotSession(
   }
   let skillRoots: string[] = [];
   const gate: ExtensionFactory = (pi) => {
-    pi.on("before_agent_start", (event) => ({ systemPrompt: event.systemPrompt + "\n\n" + instructions }));
+    pi.on("before_agent_start", (event) => ({
+      systemPrompt: event.systemPrompt + "\n\n" + (typeof instructions === "function" ? instructions() : instructions),
+    }));
     pi.on("before_provider_headers", (event) => { event.headers["Accept-Encoding"] = "identity"; });
     pi.on("tool_call", async (event) => {
       const name = event.toolName;

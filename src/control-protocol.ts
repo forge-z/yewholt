@@ -7,7 +7,7 @@ const CONTROL_TAG = "yewholt-control";
 const MAX_CONTENT = 48 * 1024;
 const hexKey = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export type HostedOperation = "hosted-activate" | "hosted-profile" | "hosted-remove" | "hosted-model";
+export type HostedOperation = "hosted-activate" | "hosted-profile" | "hosted-remove" | "hosted-model" | "hosted-instructions";
 export type ControlType = "deploy" | "confirmation" | "hosted-models" | "wake-delegation" | "pair" | HostedOperation;
 export type ControlEnvelope = ControlContext & {
   version: 1;
@@ -18,8 +18,24 @@ export type ControlEnvelope = ControlContext & {
 export type ModelPage = { models: string[]; next?: number };
 export type Confirmation = {
   job: string; ok: boolean; agentPubkey: string; error?: string; catalog?: ModelPage; model?: string | null;
+  instructions?: string;
   piLoginMissing?: boolean;
 };
+
+export type HostedInstructionsValidation =
+  | { ok: true; instructions: string }
+  | { ok: false; error: "invalid hosted instructions" | "hosted instructions too long" };
+
+export function validateHostedInstructions(value: unknown, nsec?: string): HostedInstructionsValidation {
+  if (typeof value !== "string") return { ok: false, error: "invalid hosted instructions" };
+  const instructions = value.replace(/\r\n/g, "\n");
+  if (Buffer.byteLength(instructions, "utf8") > 4096) return { ok: false, error: "hosted instructions too long" };
+  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(instructions) ||
+      (nsec !== undefined && instructions.toLowerCase().includes(nsec.toLowerCase()))) {
+    return { ok: false, error: "invalid hosted instructions" };
+  }
+  return { ok: true, instructions };
+}
 
 export function isModelReference(value: unknown): value is string {
   return typeof value === "string" && value.length <= 256 && /^[a-z0-9_-]+\/[^\s\x00-\x1f\x7f]+$/i.test(value);

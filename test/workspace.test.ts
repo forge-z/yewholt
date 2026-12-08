@@ -117,6 +117,7 @@ test("paths: $YEWHOLT_HOME outside the bot's own workspace is refused, also thro
       assert.equal(judgePath(tool, "../../state/secrets/owner.key", roots).kind, "refuse", tool);
       assert.equal(judgePath(tool, join(other, "x"), roots).kind, "refuse", tool);
       assert.equal(judgePath(tool, join(home, "config.json"), roots).kind, "refuse", tool);
+      assert.equal(judgePath(tool, join(home, "bots", BOT, "SOUL.md"), roots).kind, "refuse", tool);
     }
     symlinkSync(join(home, "secrets"), join(workspace, "keys"));
     assert.equal(judgePath("read", "keys/owner.key", roots).kind, "refuse");

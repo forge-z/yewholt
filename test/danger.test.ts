@@ -95,6 +95,7 @@ test("classifier: any mention of the Yewholt state folder needs approval", () =>
     "cp x .yewholt/",
     `ls ${HOME}/secrets`,
     `cat '${HOME}/relay/.env'`,
+    `cat ${HOME}/bots/${"d0".repeat(32)}/SOUL.md`,
   ]) {
     assert.ok(needs(command).some((reason) => /Yewholt state/.test(reason)), command);
   }

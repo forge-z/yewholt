@@ -2,10 +2,11 @@ import { lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { loadAgent, validateAgent, type AgentProvisioning } from "./agents.js";
 import { readJson, record, syncDirectory, writePrivateJson } from "./control-files.js";
-import { isModelReference, isPubkey, type Confirmation, type ControlEnvelope, type HostedOperation } from "./control-protocol.js";
+import { isModelReference, isPubkey, validateHostedInstructions, type Confirmation, type ControlEnvelope, type HostedOperation } from "./control-protocol.js";
 import { parseModelLabel } from "./models.js";
 import { signEvent, verifyAuthTag, type NostrEvent } from "./nostr.js";
-import { agentsDir } from "./paths.js";
+import { agentsDir, trashBotDir } from "./paths.js";
+import { readSoul, writeSoul } from "./soul.js";
 
 type Defaults = Pick<AgentProvisioning, "relayUrl" | "model">;
 type Profile = { name: string; picture?: string };
@@ -14,6 +15,7 @@ type HostedState = {
   removed: boolean; activated: boolean; name?: string; activatedAt?: number;
   profile?: { request: string; issuedAt: number; eventId: string; createdAt: number; confirmed: boolean };
   model?: { choice: AgentProvisioning["model"]; issuedAt: number; eventId: string };
+  instructions?: { issuedAt: number; eventId: string };
 };
 export type HostedEffects = {
   publishProfile: (agent: AgentProvisioning, event: NostrEvent) => Promise<void>;
@@ -57,6 +59,7 @@ export class HostedControl {
     const state = readState(this.home, agent.pubkey);
     if (state?.removed) {
       this.unlinkAgent(join(agentsDir(this.home), agent.pubkey + ".json"));
+      trashBotDir(this.home, agent.pubkey);
       return false;
     }
     if (state?.name) agent.name = state.name;
@@ -96,10 +99,33 @@ export class HostedControl {
           activatedAt: state?.activatedAt });
       }
       this.unlinkAgent(path);
+      trashBotDir(this.home, pubkey, now);
       await effects.reconcileRemoval(pubkey);
       return;
     }
     if (state?.removed) return "hosted agent was removed";
+
+    if (op === "hosted-instructions") {
+      if (!state?.activated) return "hosted agent is not active in this provider";
+      const agent = loadAgent(path, pubkey, this.defaults);
+      if (!("nsec" in agent) || agent.ownerPubkey !== owner || agent.relayUrl !== this.defaults.relayUrl) {
+        return "hosted provisioning is missing or invalid";
+      }
+      const current = state.instructions;
+      if (body.instructions !== undefined) {
+        const validated = validateHostedInstructions(body.instructions, agent.nsec);
+        if (!validated.ok) return validated.error;
+        if (current && current.eventId !== event.id && (envelope.issuedAt < current.issuedAt ||
+            (envelope.issuedAt === current.issuedAt && event.id > current.eventId))) return "stale hosted instructions update";
+        if (current?.eventId !== event.id) {
+          if (!authorize()) return "provider not paired";
+          writeSoul(this.home, pubkey, validated.instructions);
+          writePrivateJson(pathToState, { ...state, instructions: { issuedAt: envelope.issuedAt, eventId: event.id } });
+        }
+      }
+      confirmation.instructions = readSoul(this.home, pubkey);
+      return;
+    }
 
     if (op === "hosted-model") {
       if (!state?.activated) return "hosted agent is not active in this provider";

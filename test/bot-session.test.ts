@@ -7,6 +7,8 @@ import { test } from "node:test";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { workspaceDir, workspaceId } from "../src/workspace.js";
 import { chatFrom, createBot, human, openSession, reconcileHome, testWorkspaces } from "./helpers/coding.js";
 
@@ -170,6 +172,69 @@ test("SDK bot history continues after reopen and prompts to one bot serialize", 
     const expected = resumed.messages.reduce((sum, message) =>
       sum + (message.role === "assistant" ? Math.max(1000, message.usage.totalTokens) : 0), 0);
     assert.equal((await session.snapshot()).bots[0]!.spentTokens, expected);
+  } finally {
+    await session.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("SOUL.md joins the bot instructions on every run and edits apply without recreating the session", async () => {
+  const root = mkdtempSync(join(tmpdir(), "yewholt-soul-session-"));
+  const home = join(root, "home");
+  const agentDir = join(root, "pi");
+  file(join(agentDir, "settings.json"), "{}");
+  const histories: string[] = [];
+  const faux = fauxProvider({ provider: "faux", models: [{ id: "faux-1" }] });
+  const capture: Parameters<typeof faux.appendResponses>[0][number] = (context) => {
+    histories.push(JSON.stringify(context.messages));
+    return fauxAssistantMessage("ok");
+  };
+  faux.setResponses(Array.from({ length: 20 }, () => capture));
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const session = await openSession(new MemoryStorage(), home, agentDir, models);
+  try {
+    const bot = await createBot(session, "Coder", "post,read");
+    await session.handleHuman(human("soul-missing", "@Coder hello"));
+    const sdk = await session.botSession(bot.pubkey);
+    assert.equal(histories.length, 1);
+    assert.doesNotMatch(histories[0]!, /Persona \(SOUL\.md, set by the owner\)/);
+
+    const soul = join(home, "bots", bot.pubkey, "SOUL.md");
+    mkdirSync(join(soul, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(soul, "First persona: be brief.", { mode: 0o600 });
+    await session.handleHuman(human("soul-first", "@Coder hello again"));
+    assert.equal(await session.botSession(bot.pubkey), sdk);
+    assert.equal(histories.length, 2);
+    assert.match(histories[1]!, /You are Coder, a Yewholt bot[\s\S]*## Persona \(SOUL\.md, set by the owner\)\\nFirst persona: be brief\./);
+
+    writeFileSync(soul, "Second persona: answer warmly.", { mode: 0o600 });
+    await session.handleHuman(human("soul-second", "@Coder once more"));
+    assert.equal(await session.botSession(bot.pubkey), sdk);
+    assert.equal(histories.length, 3);
+    assert.match(histories[2]!, /## Persona \(SOUL\.md, set by the owner\)\\nSecond persona: answer warmly\./);
+    assert.doesNotMatch(histories[2]!, /First persona/);
+  } finally {
+    await session.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a SOUL.md read error is logged once and does not crash the turn", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "yewholt-soul-error-"));
+  const home = join(root, "home");
+  const agentDir = join(root, "pi");
+  file(join(agentDir, "settings.json"), "{}");
+  const errors: unknown[][] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => { errors.push(args); });
+  const session = await openSession(new MemoryStorage(), home, agentDir);
+  try {
+    const bot = await createBot(session, "Coder", "post,read");
+    mkdirSync(join(home, "bots", bot.pubkey, "SOUL.md"), { recursive: true });
+    await session.handleHuman(human("soul-error-one", "@Coder hello"));
+    await session.handleHuman(human("soul-error-two", "@Coder again"));
+    assert.match(chatFrom(await session.snapshot(), bot.pubkey).at(-1) ?? "", /ok/);
+    assert.equal(errors.filter((args) => String(args[0]).includes("SOUL.md read failed")).length, 1);
   } finally {
     await session.close();
     rmSync(root, { recursive: true, force: true });
