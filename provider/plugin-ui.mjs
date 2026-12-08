@@ -168,6 +168,15 @@ export function apply(ctx, request) {
       async profile({ pubkey, name, picture, community, signal }) {
         await request({ op: "profile", pubkey, name, picture, community }, signal);
       },
+      instructions: {
+        async get({ pubkey, community, signal }) {
+          const result = await request({ op: "instructions", pubkey, community }, signal);
+          return result.instructions;
+        },
+        async set({ pubkey, community, instructions, signal }) {
+          await request({ op: "instructions", pubkey, community, instructions }, signal);
+        },
+      },
       async remove({ pubkey, community, signal }) {
         await request({ op: "remove", pubkey, community }, signal);
       },

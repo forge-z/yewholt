@@ -1,3 +1,4 @@
+import { chmodSync, lstatSync, mkdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -20,6 +21,24 @@ export function botKeyPath(home: string, pubkey: string): string {
 
 export function agentsDir(home: string): string {
   return join(home, "agents");
+}
+
+export function botsDir(home: string): string {
+  return join(home, "bots");
+}
+
+export function soulPath(home: string, pubkey: string): string {
+  return join(botsDir(home), pubkey, "SOUL.md");
+}
+
+export function trashBotDir(home: string, pubkey: string, at = Date.now()): boolean {
+  const source = join(botsDir(home), pubkey);
+  if (!lstatSync(source, { throwIfNoEntry: false })) return false;
+  const trash = join(botsDir(home), ".trash");
+  mkdirSync(trash, { recursive: true, mode: 0o700 });
+  chmodSync(trash, 0o700);
+  renameSync(source, join(trash, `${pubkey}-${at}`));
+  return true;
 }
 
 export function sqlitePath(home: string): string {

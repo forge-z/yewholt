@@ -317,6 +317,18 @@ test("the hosted bridge provisions, edits model and profile in place, and tombst
   });
   assert.ok(!readFileSync(binding, "utf8").includes(nsec));
 
+  const instructionsRequest = { pubkey, community, op: "instructions" };
+  assert.deepEqual(await bridge(instructionsRequest, send), { ok: true, instructions: "" });
+  assert.deepEqual(await bridge({ ...instructionsRequest, instructions: "A careful helper.\r\nAnswer plainly." }, send), {
+    ok: true, instructions: "A careful helper.\nAnswer plainly.",
+  });
+  assert.deepEqual(await bridge(instructionsRequest, send), { ok: true, instructions: "A careful helper.\nAnswer plainly." });
+  assert.equal(readFileSync(join(home, "bots", pubkey, "SOUL.md"), "utf8"), "A careful helper.\nAnswer plainly.");
+  assert.deepEqual(await bridge({ ...instructionsRequest, instructions: "x".repeat(4097) }, send), {
+    ok: false, error: "The daemon refused the instructions: too long (max 4096 bytes).",
+  });
+  assert.deepEqual(await bridge(instructionsRequest, send), { ok: true, instructions: "A careful helper.\nAnswer plainly." });
+
   await reconcile();
   const bot = async () => (await session.snapshot()).bots.find((bot) => bot.pubkey === pubkey)!;
   const say = (eventId: string, text: string) =>
@@ -432,4 +444,65 @@ test("each target list looks for owner offers in the open community, or in the t
   assert.deepEqual(await list({}), { ok: true, targets: ["mac", "vm"] });
   assert.deepEqual(searched.at(-1)!.sort(), ["wss://forge.example/", "wss://other.example"]);
   assert.deepEqual(published, ["wss://forge.example"]);
+});
+
+test("the instructions bridge maps confirmations and daemon refusals to documented results", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "yewholt-instructions-bridge-"));
+  const old = { ...process.env };
+  process.env.YEWHOLT_PROVIDER_HOME = join(root, "provider");
+  process.env.YEWHOLT_PROVIDER_FILE_STORAGE = "1";
+  t.after(() => {
+    for (const key of ["YEWHOLT_PROVIDER_HOME", "YEWHOLT_PROVIDER_FILE_STORAGE"]) {
+      if (old[key] === undefined) delete process.env[key];
+      else process.env[key] = old[key];
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+  const daemon = generateKeyPair();
+  const owner = generateKeyPair();
+  const agent = generateKeyPair();
+  const community = "wss://community.example";
+  writePrivateJson(targetFile("vm"), { id: "vm", label: "vm", transport: "relay", relay: community, daemonPubkey: daemon.pubkey });
+  const authTag = ownerAuthTag(owner.secret, agent.pubkey);
+  writePrivateJson(join(process.env.YEWHOLT_PROVIDER_HOME, "hosted", "agents", agent.pubkey + ".json"), {
+    target: "vm", relay: community, daemon: daemon.pubkey, community, reservation: "reservation",
+    name: "Agent", code: false, authTag,
+  });
+
+  let outcome: "confirmed" | "refused" = "confirmed";
+  let confirmation: Record<string, unknown> = { ok: true, instructions: "read persona" };
+  const seen: { type: string; body: unknown }[] = [];
+  const wait: RelayWait = async (_target, secret, event, _request, _agent, _timeout, onConfirmation) => {
+    const envelope = JSON.parse(event.content);
+    seen.push({ type: envelope.type, body: decryptControl(envelope, daemon.secret, pubkeyOf(secret)) });
+    onConfirmation?.(confirmation);
+    return outcome;
+  };
+  const request = { op: "instructions", pubkey: agent.pubkey, community };
+  assert.deepEqual(await bridge(request, wait), { ok: true, instructions: "read persona" });
+  assert.equal(seen.at(-1)!.type, "hosted-instructions");
+  assert.equal((seen.at(-1)!.body as Record<string, unknown>).instructions, undefined);
+
+  confirmation = { ok: true, instructions: "" };
+  assert.deepEqual(await bridge({ ...request, instructions: "" }, wait), { ok: true, instructions: "" });
+  assert.equal((seen.at(-1)!.body as Record<string, unknown>).instructions, "");
+
+  outcome = "refused";
+  confirmation = { ok: false, error: "hosted instructions too long" };
+  assert.deepEqual(await bridge({ ...request, instructions: "x".repeat(4097) }, wait), {
+    ok: false, error: "The daemon refused the instructions: too long (max 4096 bytes).",
+  });
+  confirmation = { ok: false, error: "invalid hosted instructions" };
+  assert.deepEqual(await bridge({ ...request, instructions: "bad\u0007" }, wait), {
+    ok: false, error: "The daemon refused the instructions: control characters and the agent secret are not allowed.",
+  });
+  confirmation = { ok: false, error: "stale hosted instructions update" };
+  assert.deepEqual(await bridge({ ...request, instructions: "newer" }, wait), {
+    ok: false, error: "The daemon refused the instructions because a newer edit was already applied. Reopen this tab and try again.",
+  });
+  confirmation = { ok: false, error: "provider not paired" };
+  assert.deepEqual(await bridge(request, wait), {
+    ok: false,
+    error: "Could not read the agent's instructions. Check that the daemon is updated, online and paired, then retry.",
+  });
 });

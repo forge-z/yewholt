@@ -20,6 +20,7 @@ import { approvalWord, stripLeadingMentions } from "./parser.js";
 import { botKeyPath, envFilePath, ownerKeyPath } from "./paths.js";
 import { RegistryDoc, type ApprovalRequest, type BotRecord, type CodeTurn, type RegistryState } from "./registry.js";
 import { sameRelay } from "./relay-url.js";
+import { readSoul } from "./soul.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 const PROCESSED_CAP = 400;
@@ -79,6 +80,7 @@ export class Yewholt {
   private readonly agentKeys = new Map<string, string>();
   private readonly agentRuntime = new Map<string, { profile: number; presence: number }>();
   private readonly ignoredShutdowns = new Set<string>();
+  private readonly soulReadWarnings = new Set<string>();
   private agentReconcile: Promise<void> = Promise.resolve();
   private outboxListener: (() => void) | undefined;
   private modelRefresh?: Promise<void>;
@@ -487,6 +489,20 @@ export class Yewholt {
     }, ctx);
   }
 
+  private instructionsWithSoul(bot: BotRecord): string {
+    const fixed = instructionsFor(bot);
+    let persona = "";
+    try {
+      persona = readSoul(this.options.home, bot.pubkey);
+    } catch (error) {
+      if (!this.soulReadWarnings.has(bot.pubkey)) {
+        this.soulReadWarnings.add(bot.pubkey);
+        console.error(`SOUL.md read failed for ${bot.pubkey.slice(0, 8)}: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+    return persona ? `${fixed}\n\n## Persona (SOUL.md, set by the owner)\n${persona}` : fixed;
+  }
+
   async botSession(pubkey: string): Promise<AgentSession> {
     let pending = this.sessions.get(pubkey);
     if (!pending) {
@@ -498,7 +514,7 @@ export class Yewholt {
         const cwd = isCoder(bot) ? this.isolation.workspace(pubkey) : join(this.agentDir, "yewholt", workspaceId(pubkey));
         if (isCoder(bot)) this.isolation.prepare(pubkey);
         else mkdirSync(cwd, { recursive: true, mode: 0o700 });
-        return createBotSession(bot, cwd, this.agentDir, this.runtime, instructionsFor(bot), {
+        return createBotSession(bot, cwd, this.agentDir, this.runtime, () => this.instructionsWithSoul(bot), {
           roots: () => this.toolWorkspace(bot),
           approve: (ask) => this.requestApproval(bot, ask),
           bashUser: this.isolation.unsafe ? undefined : this.isolation.user,

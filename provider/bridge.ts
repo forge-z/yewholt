@@ -237,7 +237,7 @@ export async function bridge(input: unknown, wait: RelayWait = waitForConfirmati
     const { op, community, pubkey } = input;
     if (!relayUrl(community)) return fail("Invalid Buzz community");
     if (op === "provision") return provision(input, community);
-    if ((op !== "activate" && op !== "profile" && op !== "remove" && op !== "model") || !isPubkey(pubkey)) {
+    if ((op !== "activate" && op !== "profile" && op !== "remove" && op !== "model" && op !== "instructions") || !isPubkey(pubkey)) {
       return fail("Invalid Yewholt request");
     }
     const path = agentPath(pubkey);
@@ -276,6 +276,34 @@ export async function bridge(input: unknown, wait: RelayWait = waitForConfirmati
     const secrets = new ProviderSecrets();
     const secret = secrets.identity();
     const wake = wakeWithSecrets(secrets);
+    if (op === "instructions") {
+      const instructions = input.instructions;
+      const writing = instructions !== undefined;
+      const requestId = randomUUID();
+      let current: unknown;
+      let refusal: unknown;
+      const confirm = (body: Record<string, unknown>) => {
+        current = body.instructions;
+        refusal = body.error;
+      };
+      const result = await sendControl(target, secret, "hosted-instructions", requestId, pubkey,
+        writing ? { ...context, instructions } : context, { wait, wake, onConfirmation: confirm }, writing ? "write" : "read");
+      if (result.result === "confirmed" && typeof current === "string") return { ...ok, instructions: current };
+      if (!writing) {
+        return fail("Could not read the agent's instructions. Check that the daemon is updated, online and paired, then retry.");
+      }
+      if (refusal === "hosted instructions too long") {
+        return fail("The daemon refused the instructions: too long (max 4096 bytes).");
+      }
+      if (refusal === "invalid hosted instructions") {
+        return fail("The daemon refused the instructions: control characters and the agent secret are not allowed.");
+      }
+      if (refusal === "stale hosted instructions update") {
+        return fail("The daemon refused the instructions because a newer edit was already applied. Reopen this tab and try again.");
+      }
+      return fail(result.result === "refused" ? "The daemon refused the instructions. Reopen this tab and try again."
+        : "The daemon did not confirm the instructions. Reopen this tab to check the current instructions.");
+    }
     if (op === "model") {
       const model = input.model;
       if (model !== undefined && !isModelReference(model)) return fail("Invalid Yewholt model");

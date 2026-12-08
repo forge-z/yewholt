@@ -101,6 +101,7 @@ export class DeployControl {
       verifiedEnvelope(event, this.pubkey, "hosted-profile") ??
       verifiedEnvelope(event, this.pubkey, "hosted-remove") ??
       verifiedEnvelope(event, this.pubkey, "hosted-model") ??
+      verifiedEnvelope(event, this.pubkey, "hosted-instructions") ??
       verifiedEnvelope(event, this.pubkey, "hosted-models") ??
       verifiedEnvelope(event, this.pubkey, "pair");
     if (!envelope) return null;
